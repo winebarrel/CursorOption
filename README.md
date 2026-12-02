@@ -22,6 +22,13 @@ The menu bar icon has these items:
   up and to the right), or **Laser**. **Missile** can be switched on alongside
   any of them: missiles dive down and to the right, then crawl along the bottom
   edge of the screen.
+- **Windows**: **Destroy Windows** (off by default) lets shots strike other
+  apps' windows and knock them apart block by block, like a block-breaking
+  game: each hit blacks out a block, and later shots fly through the holes
+  into whatever is behind. The damage is only drawn on the
+  overlay; the windows themselves are never touched, and their content is
+  never read. A window that is moved, resized, or left alone for a minute is
+  put back together, and **Repair Windows** clears everything.
 - **Options**: how many orbs follow the cursor, from 1 to 4.
 - **Pause** hides the orbs and stops all work until you choose it again.
 - **Launch at Login** toggles starting CursorOption when you log in.

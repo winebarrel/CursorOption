@@ -4,13 +4,15 @@ import SwiftUI
 
 // CursorOption: glowing orbs trail the mouse cursor along its path and fire shots
 // or lasers to the right, either automatically or on each click. Everything is
-// drawn on a transparent, click-through overlay, so it never gets in the way.
+// drawn on a transparent, click-through overlay, so it never gets in the way:
+// even Destroy Windows only draws over other windows, never touches them.
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let prefs = Preferences()
     private var trail: Trail!
     private var shots = ShotField()
+    private var breaker: WindowBreaker!
 
     private var panel: NSPanel!
     private var overlay: OverlayView!
@@ -19,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var weaponItems: [NSMenuItem] = []
     private var countItems: [NSMenuItem] = []
     private var missileItem: NSMenuItem!
+    private var destroyItem: NSMenuItem!
     private var pauseItem: NSMenuItem!
     private var launchAtLoginItem: NSMenuItem!
 
@@ -35,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         trail = Trail(start: NSEvent.mouseLocation)
         setupPanel()
+        breaker = WindowBreaker(overlay: overlay)
         setupStatusItem()
         startClickMonitor()
         startTimer()
@@ -107,6 +111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         missileItem = item("Missile", #selector(toggleMissile))
         menu.addItem(missileItem)
 
+        menu.addItem(.sectionHeader(title: "Windows"))
+        destroyItem = item("Destroy Windows", #selector(toggleDestroyWindows))
+        menu.addItem(destroyItem)
+        menu.addItem(item("Repair Windows", #selector(repairWindows)))
+
         menu.addItem(.sectionHeader(title: "Options"))
         countItems = (1 ... Tuning.maxOptions).map { n in
             item("\(n)", #selector(selectOptionCount(_:)), represented: n)
@@ -147,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.state = item.representedObject as? String == prefs.weapon.rawValue ? .on : .off
         }
         missileItem.state = prefs.missile ? .on : .off
+        destroyItem.state = prefs.destroyWindows ? .on : .off
         for item in countItems {
             item.state = item.representedObject as? Int == prefs.optionCount ? .on : .off
         }
@@ -171,6 +181,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenu()
     }
 
+    @objc private func toggleDestroyWindows() {
+        prefs.destroyWindows.toggle()
+        if !prefs.destroyWindows {
+            repairWindows()
+        }
+        refreshMenu()
+    }
+
+    /// Clear all damage. The windows were never touched, so this is all it takes.
+    @objc private func repairWindows() {
+        breaker.repair()
+    }
+
     @objc private func selectOptionCount(_ sender: NSMenuItem) {
         guard let n = sender.representedObject as? Int else { return }
         prefs.optionCount = n
@@ -187,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             trail.reset(to: NSEvent.mouseLocation)
             shots.clear()
+            repairWindows()
             needsSync = true
             panel.orderFrontRegardless()
         }
@@ -224,9 +248,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         img.accessibilityDescription = "CursorOption"
         return img
     }
+}
 
-    // MARK: - Firing and animation
+// MARK: - Firing and animation
 
+extension AppDelegate {
     /// Mouse-down events in other apps. A global monitor for mouse events needs no
     /// Accessibility permission; it only observes, so the click still goes through.
     private func startClickMonitor() {
@@ -292,10 +318,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Nothing to touch when the cursor is still and no shot is in flight.
         let hadShots = !shots.isEmpty
-        shots.advance()
-        guard moved || hadShots || needsSync else { return }
+        let hits = advanceShots()
+        guard moved || hadShots || needsSync || overlay.hasEffects else { return }
         needsSync = false
         overlay.update(options: optionPositions, shots: shots.shots)
+        for hit in hits {
+            overlay.explode(at: hit.point)
+        }
+    }
+
+    /// Move the shots. With Destroy Windows on, they also strike other windows;
+    /// the hits are returned to draw explosions.
+    private func advanceShots() -> [Hit] {
+        guard prefs.destroyWindows else {
+            _ = shots.advance()
+            return []
+        }
+        return breaker.advance(&shots, tick: tick)
     }
 }
 
