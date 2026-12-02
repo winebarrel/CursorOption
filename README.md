@@ -5,6 +5,8 @@ The orbs retrace the exact path the cursor took, the way options trail the
 player's ship in side-scrolling shooters, and they fire shots, lasers, and
 missiles.
 
+![](https://github.com/user-attachments/assets/1b7d6440-92ea-491d-842a-96d56114e3bb)
+
 Everything is drawn on a transparent, click-through overlay, so it never gets in
 the way of the apps underneath.
 
