@@ -1,0 +1,26 @@
+excluded:
+  - build # xcodebuild output
+
+disabled_rules:
+  - line_length
+  - nesting
+
+# Require trailing commas to match SwiftFormat's trailingCommas rule.
+trailing_comma:
+  mandatory_comma: true
+
+# Geometry code uses short names like x, y, dx, dy.
+identifier_name:
+  min_length:
+    warning: 1
+    error: 1
+
+analyzer_rules:
+  - unused_declaration
+  - unused_import
+
+# Files that only use CGFloat/CGPoint need CoreGraphics to compile, but the
+# analyzer cannot attribute those types to it and flags the import as unused.
+unused_import:
+  always_keep_imports:
+    - CoreGraphics
