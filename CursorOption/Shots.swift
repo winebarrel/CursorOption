@@ -1,5 +1,11 @@
 import CoreGraphics
 
+/// A shot striking another app's window.
+struct Hit {
+    let point: CGPoint
+    let window: CGWindowID
+}
+
 enum ShotKind {
     case normal
     /// A normal shot flying diagonally up and to the right (the second half of Double).
@@ -26,12 +32,30 @@ struct Shot {
     /// ... or it rises above this.
     let limitY: CGFloat
 
+    /// The window the shot was fired from inside, if any: it flies out of that one
+    /// without hitting it. Cleared once the shot is over open desktop.
+    var homeWindow: CGWindowID?
+    var homeChecked = false
+    /// Lasers only: the x where the beam struck a window. The head stops there
+    /// while the tail keeps moving, so the beam shortens into the window's edge.
+    var stopX: CGFloat?
+
+    /// The visible leading edge.
+    var headX: CGFloat {
+        min(x, stopX ?? x)
+    }
+
     /// The trailing edge: a laser is a segment up to laserLength, anything else a point.
     var tailX: CGFloat {
         switch kind {
         case .laser: max(originX, x - Tuning.laserLength)
         case .normal, .diagonal, .missile: x
         }
+    }
+
+    /// A laser whose tail has caught up with the point where it hit.
+    var isSpent: Bool {
+        stopX.map { tailX >= $0 } ?? false
     }
 
     /// A missile that has reached the bottom edge and is crawling along it.
@@ -86,28 +110,75 @@ struct ShotField {
     }
 
     /// Move every shot and drop those whose tail has passed their limit.
-    mutating func advance() {
+    ///
+    /// With `windowAt` (the frontmost window at a point), shots also strike other
+    /// apps' windows: a shot that flies into a window other than the one it was
+    /// fired from inside is removed (a laser stops at the window's edge instead),
+    /// and the hit is returned.
+    mutating func advance(windowAt: ((CGPoint) -> TargetWindow?)? = nil) -> [Hit] {
+        var hits: [Hit] = []
+        var struck = Set<Int>()
         for i in shots.indices {
-            switch shots[i].kind {
-            case .normal:
-                shots[i].x += Tuning.shotSpeed
-            case .diagonal:
-                // Same speed as a normal shot, split evenly between right and up.
-                let step = Tuning.shotSpeed * 0.5.squareRoot()
-                shots[i].x += step
-                shots[i].y += step
-            case .laser:
-                shots[i].x += Tuning.laserSpeed
-            case .missile:
-                if shots[i].isCrawling {
-                    shots[i].x += Tuning.missileCrawlSpeed
-                } else {
-                    shots[i].x += Tuning.missileFallSpeed
-                    shots[i].y = max(shots[i].floorY, shots[i].y - Tuning.missileFallSpeed)
-                }
+            let before = CGPoint(x: shots[i].headX, y: shots[i].y)
+            if let windowAt, !shots[i].homeChecked {
+                shots[i].homeWindow = windowAt(before)?.id
+                shots[i].homeChecked = true
+            }
+            Self.move(&shots[i])
+            guard let windowAt, shots[i].stopX == nil else { continue }
+            let after = CGPoint(x: shots[i].x, y: shots[i].y)
+            guard let target = windowAt(after) else {
+                shots[i].homeWindow = nil // out over the desktop: any window is fair game now
+                continue
+            }
+            guard target.id != shots[i].homeWindow else { continue }
+            let point = Self.entryPoint(from: before, to: after, into: target.frame)
+            hits.append(Hit(point: point, window: target.id))
+            if shots[i].kind == .laser {
+                shots[i].stopX = point.x
+            } else {
+                struck.insert(shots[i].id)
             }
         }
-        shots.removeAll { $0.tailX > $0.limitX || $0.y > $0.limitY }
+        shots.removeAll { $0.tailX > $0.limitX || $0.y > $0.limitY || $0.isSpent || struck.contains($0.id) }
+        return hits
+    }
+
+    /// Roughly where a shot moving `from` -> `to` crossed into `frame`: on the edge
+    /// it came through.
+    private static func entryPoint(from: CGPoint, to: CGPoint, into frame: CGRect) -> CGPoint {
+        var p = to
+        if from.x < frame.minX {
+            p.x = frame.minX
+        }
+        if from.y < frame.minY {
+            p.y = frame.minY
+        }
+        if from.y > frame.maxY {
+            p.y = frame.maxY
+        }
+        return p
+    }
+
+    private static func move(_ shot: inout Shot) {
+        switch shot.kind {
+        case .normal:
+            shot.x += Tuning.shotSpeed
+        case .diagonal:
+            // Same speed as a normal shot, split evenly between right and up.
+            let step = Tuning.shotSpeed * 0.5.squareRoot()
+            shot.x += step
+            shot.y += step
+        case .laser:
+            shot.x += Tuning.laserSpeed
+        case .missile:
+            if shot.isCrawling {
+                shot.x += Tuning.missileCrawlSpeed
+            } else {
+                shot.x += Tuning.missileFallSpeed
+                shot.y = max(shot.floorY, shot.y - Tuning.missileFallSpeed)
+            }
+        }
     }
 
     mutating func clear() {

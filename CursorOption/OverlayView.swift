@@ -1,6 +1,14 @@
 import AppKit
 import QuartzCore
 
+/// What to draw for one broken window: its frame (global coordinates) and the
+/// holes in it (rects from the window's top left).
+struct HoleSpec {
+    let id: CGWindowID
+    let frame: CGRect
+    let holes: [CGRect]
+}
+
 /// Draws the options and their shots on a full-screen, click-through overlay.
 /// Everything is a Core Animation layer that is only repositioned each tick, so
 /// the window server composites the moving parts and nothing is redrawn by the CPU.
@@ -12,11 +20,28 @@ final class OverlayView: NSView {
 
     private var orbLayers: [CALayer] = []
     private var shotLayers: [Int: CALayer] = [:]
+    private var holeLayers: [CGWindowID: CALayer] = [:]
+    /// Explosions in flight, and when (CACurrentMediaTime) each is done.
+    private var effects: [(layer: CALayer, end: CFTimeInterval)] = []
+
+    // Stacking, bottom to top: holes in windows, shots, effects, then the orbs
+    // (added last, directly on the root layer).
+    private let holeGroup = CALayer()
+    private let shotGroup = CALayer()
+    private let effectGroup = CALayer()
+
+    /// Effects still running; the caller keeps calling `update` until none are.
+    var hasEffects: Bool {
+        !effects.isEmpty
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
+        for group in [holeGroup, shotGroup, effectGroup] {
+            layer?.addSublayer(group)
+        }
         for _ in 0 ..< Tuning.maxOptions {
             let orb = Self.makeOrb()
             orb.isHidden = true
@@ -66,8 +91,9 @@ final class OverlayView: NSView {
             case .normal, .diagonal:
                 layer.position = local(CGPoint(x: shot.x, y: shot.y))
             case .laser:
+                // headX, not x: a beam that struck a window ends at its edge.
                 let tail = shot.tailX
-                layer.bounds.size.width = max(1, shot.x - tail)
+                layer.bounds.size.width = max(1, shot.headX - tail)
                 layer.position = local(CGPoint(x: tail, y: shot.y))
             case .missile:
                 // Diving pose until it reaches the bottom edge, then level.
@@ -81,6 +107,65 @@ final class OverlayView: NSView {
             layer.removeFromSuperlayer()
             shotLayers[id] = nil
         }
+
+        let now = CACurrentMediaTime()
+        effects.removeAll { effect in
+            guard effect.end <= now else { return false }
+            effect.layer.removeFromSuperlayer()
+            return true
+        }
+    }
+
+    /// Paint the holes in each broken window: one black layer per window, masked
+    /// to its knocked-out blocks.
+    func updateHoles(_ specs: [HoleSpec]) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        var alive = Set<CGWindowID>()
+        for spec in specs {
+            alive.insert(spec.id)
+            let layer = holeLayers[spec.id] ?? addHoleLayer(spec.id)
+            layer.bounds = CGRect(origin: .zero, size: spec.frame.size)
+            layer.position = local(CGPoint(x: spec.frame.midX, y: spec.frame.midY))
+            let path = CGMutablePath()
+            for r in spec.holes {
+                // Hole rects are from the window's top left; this layer's origin is bottom left.
+                path.addRect(CGRect(x: r.minX, y: spec.frame.height - r.maxY, width: r.width, height: r.height))
+            }
+            (layer.mask as? CAShapeLayer)?.path = path
+        }
+        for (id, layer) in holeLayers where !alive.contains(id) {
+            layer.removeFromSuperlayer()
+            holeLayers[id] = nil
+        }
+    }
+
+    /// A burst at `point` (global coordinates).
+    func explode(at point: CGPoint) {
+        let (boom, duration) = Effects.makeExplosion()
+        addEffect(boom, at: point, duration: duration)
+    }
+
+    private func addEffect(_ layer: CALayer, at point: CGPoint, duration: CFTimeInterval) {
+        guard effects.count < Tuning.maxEffects else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        layer.position = local(point)
+        Self.setContentsScale(window?.backingScaleFactor ?? 2, on: layer)
+        effectGroup.addSublayer(layer)
+        effects.append((layer, CACurrentMediaTime() + duration))
+    }
+
+    private func addHoleLayer(_ id: CGWindowID) -> CALayer {
+        let layer = CALayer()
+        layer.backgroundColor = NSColor.black.cgColor
+        layer.mask = CAShapeLayer()
+        holeGroup.addSublayer(layer)
+        holeLayers[id] = layer
+        return layer
     }
 
     private func local(_ p: CGPoint) -> CGPoint {
@@ -95,8 +180,7 @@ final class OverlayView: NSView {
         case .missile: Self.makeMissile()
         }
         Self.setContentsScale(window?.backingScaleFactor ?? 2, on: layer)
-        // Below the orbs, so the options always sit on top of their own fire.
-        self.layer?.insertSublayer(layer, at: 0)
+        shotGroup.addSublayer(layer)
         shotLayers[shot.id] = layer
         return layer
     }

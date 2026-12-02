@@ -35,6 +35,7 @@ final class Preferences {
         static let weapon = "weapon"
         static let optionCount = "optionCount"
         static let missile = "missile"
+        static let destroyWindows = "destroyWindows"
     }
 
     var fireMode: FireMode {
@@ -54,6 +55,11 @@ final class Preferences {
         didSet { UserDefaults.standard.set(missile, forKey: Key.missile) }
     }
 
+    /// Shots strike other apps' windows, leaving (purely visual) damage.
+    var destroyWindows: Bool {
+        didSet { UserDefaults.standard.set(destroyWindows, forKey: Key.destroyWindows) }
+    }
+
     init() {
         let d = UserDefaults.standard
         fireMode = d.string(forKey: Key.fireMode).flatMap(FireMode.init(rawValue:)) ?? .auto
@@ -61,5 +67,6 @@ final class Preferences {
         let n = d.integer(forKey: Key.optionCount)
         optionCount = (1 ... Tuning.maxOptions).contains(n) ? n : 2
         missile = d.object(forKey: Key.missile) as? Bool ?? true
+        destroyWindows = d.bool(forKey: Key.destroyWindows)
     }
 }

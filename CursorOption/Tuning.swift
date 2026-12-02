@@ -33,4 +33,20 @@ enum Tuning {
     /// Missiles leave from this far below their option.
     static let missileDrop: CGFloat = 8
     static let missileInterval = 30 // ticks between missile volleys in auto fire
+
+    // Destroy Windows: all purely visual, drawn over the windows on the overlay.
+
+    /// Windows smaller than this (either side, in points) are not targets.
+    static let minTargetSize: CGFloat = 40
+    /// How often the window list is re-read while shots or holes are on screen.
+    static let windowRefreshInterval = 4 // ticks
+    /// Size of the blocks a window breaks into, like bricks in a block-breaking game.
+    static let blockWidth: CGFloat = 32
+    static let blockHeight: CGFloat = 16
+    /// A window left alone this long is put back together ...
+    static let repairAfter = 60 * 60 // ticks
+    /// ... and one off screen (closed, minimised, another Space) this long is forgotten.
+    static let forgetAfter = 60 * 5
+    /// Explosions running at once; further hits skip theirs.
+    static let maxEffects = 80
 }
